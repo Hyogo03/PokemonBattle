@@ -5,7 +5,7 @@ export const BattleResult = ({ winner, onRestart }) => {
   return (
     <div className="result-container">
       <h1 className="result-title">
-        {winner === "player" ? "あなたの勝ち！" : "あなたの負け..."}
+        {winner === "player" ? "勝ち！" : "負けました..."}
       </h1>
       <button className="result-button" onClick={onRestart}>
         もう一度バトル！

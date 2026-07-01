@@ -50,9 +50,12 @@ export function App() {
       const speciesData = await speciesRes.json();
 
       // 日本語名を見つけて、データに追加
-      const japaneseName = speciesData.names.find(
-        (name) => name.language.name === "ja-Hrkt"
-      ).name;
+      const japaneseNameData = speciesData.names.find((name) =>
+        name.language.name.startsWith("ja"),
+      );
+      const japaneseName = japaneseNameData
+        ? japaneseNameData.name
+        : pokemonData.name;
       return {
         ...pokemonData,
         japaneseName: japaneseName,

@@ -12,29 +12,8 @@ export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
     }, {});
   };
 
-  // ポケモン技の４個の日本語名を取得
-  const getPokemonMoves = async (pokemon) => {
-    // 最初の4つの技のURLを取得
-    const moveUrls = pokemon.moves.slice(0, 4).map((move) => move.move.url);
-
-    // すべての fetch リクエストを並行して実行
-    const movePromises = moveUrls.map((url) =>
-      fetch(url)
-        .then((response) => response.json())
-        .then(
-          (data) => data.names.find((name) => name.language.name === "ja").name
-        )
-    );
-
-    // すべての Promise が解決するのを待つ
-    const moves = await Promise.all(movePromises);
-    return moves;
-  };
-
   const playerStats = getPokemonStats(playerPokemon);
-  console.log(playerStats);
   const cpuStats = getPokemonStats(cpuPokemon);
-  console.log(cpuStats);
   const playerPokemonImg = playerPokemon.sprites.back_default;
   const cpuPokemonImg = cpuPokemon.sprites.front_default;
   const playerPokemonJN = playerPokemon.japaneseName;
@@ -46,19 +25,50 @@ export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
   const [playerMoves, setPlayerMoves] = useState([]);
   const [cpuMoves, setCpuMoves] = useState([]);
 
+  const getJapaneseMoveNames = async (pokemon) => {
+    const moves = pokemon.moves.slice(0, 4);
+    const movePromises = moves.map(async (move) => {
+      const res = await fetch(move.move.url);
+      if (!res.ok) {
+        return move.move.name;
+      }
+      const data = await res.json();
+      const japaneseNameData = data.names.find((name) =>
+        name.language.name.startsWith("ja")
+      );
+      return japaneseNameData ? japaneseNameData.name : move.move.name;
+    });
+    return Promise.all(movePromises);
+  };
+
   useEffect(() => {
     setLog([
       `${playerPokemon.japaneseName} vs ${cpuPokemon.japaneseName}のバトル開始！`,
     ]);
 
-    getPokemonMoves(playerPokemon).then((moves) => {
-      setPlayerMoves(moves);
-      console.log(moves);
-    });
-    getPokemonMoves(cpuPokemon).then((moves) => {
-      setCpuMoves(moves);
-      console.log(moves);
-    });
+    const defaultPlayerMoves = playerPokemon.moves
+      .slice(0, 4)
+      .map((move) => move.move.name);
+    const defaultCpuMoves = cpuPokemon.moves
+      .slice(0, 4)
+      .map((move) => move.move.name);
+    setPlayerMoves(defaultPlayerMoves);
+    setCpuMoves(defaultCpuMoves);
+
+    const fetchJapaneseMoveNames = async () => {
+      try {
+        const [playerJapanese, cpuJapanese] = await Promise.all([
+          getJapaneseMoveNames(playerPokemon),
+          getJapaneseMoveNames(cpuPokemon),
+        ]);
+        setPlayerMoves(playerJapanese);
+        setCpuMoves(cpuJapanese);
+      } catch (error) {
+        console.error("技名の取得に失敗しました", error);
+      }
+    };
+
+    fetchJapaneseMoveNames();
   }, [playerPokemon, cpuPokemon]);
 
   // HPが0になったかを監視
@@ -102,7 +112,7 @@ export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
     // );
 
     const damage = Math.floor(
-      (playerAttack / cpuDefense) * (Math.random() * 10 + 1)
+      (playerAttack / cpuDefense) * (Math.random() * 10 + 1),
     );
 
     // CPUのHPを減らす
@@ -120,7 +130,7 @@ export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
       const cpuAttack = cpuStats.attack;
       const playerDefense = playerStats.defense;
       const cpuDamage = Math.floor(
-        (cpuAttack / playerDefense) * (Math.random() * 10 + 1)
+        (cpuAttack / playerDefense) * (Math.random() * 10 + 1),
       );
 
       const selectedMove =
