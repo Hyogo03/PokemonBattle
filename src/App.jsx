@@ -1,20 +1,21 @@
 import { useEffect, useState } from "react";
 import { PokemonSelect } from "./components/pages/PokemonSelect/PokemonSelect";
 import { BattleArea } from "./components/pages/BattleArea/BattleArea";
+import { clearBattleProgress, getBattleStorage } from "./battleStorage";
 import "./App.css";
 import "../src/ress.css";
-import { Routes, Route, useNavigate } from "react-router-dom";
+import { Navigate, Routes, Route, useNavigate } from "react-router-dom";
 import { Loading } from "./components/pages/Loading/Loading";
 import { BattleResult } from "./components/pages/BattleResult/BattleResult";
 
-const savePokemonToLocalStorage = (player, cpu) => {
-  localStorage.setItem("playerPokemon", JSON.stringify(player));
-  localStorage.setItem("cpuPokemon", JSON.stringify(cpu));
+const savePokemon = (storage, player, cpu) => {
+  storage.setItem("playerPokemon", JSON.stringify(player));
+  storage.setItem("cpuPokemon", JSON.stringify(cpu));
 };
 
-const loadPokemonFromLocalStorage = () => {
-  const player = localStorage.getItem("playerPokemon");
-  const cpu = localStorage.getItem("cpuPokemon");
+const loadPokemon = (storage) => {
+  const player = storage.getItem("playerPokemon");
+  const cpu = storage.getItem("cpuPokemon");
 
   if (player && cpu) {
     return {
@@ -27,11 +28,16 @@ const loadPokemonFromLocalStorage = () => {
 
 export function App() {
   const navigate = useNavigate();
-  const initialData = loadPokemonFromLocalStorage();
+  const battleStorage = getBattleStorage();
+  const [initialData] = useState(() => loadPokemon(battleStorage));
   const [playerPokemon, setPlayerPokemon] = useState(initialData.player);
   const [cpuPokemon, setCpuPokemon] = useState(initialData.cpu);
   const [isLoading, setIsLoading] = useState(true);
-  const [battleResult, setBattleResult] = useState(null);
+  const [selectionError, setSelectionError] = useState(null);
+  const [battleResult, setBattleResult] = useState(() => {
+    const winner = battleStorage.getItem("battleResult");
+    return winner === "player" || winner === "cpu" ? winner : null;
+  });
 
   useEffect(() => {
     setTimeout(() => {
@@ -43,10 +49,16 @@ export function App() {
     const getPokemonWithJapaneseName = async (pokemonUrl) => {
       // ポケモンの詳細データを取得
       const pokemonRes = await fetch(pokemonUrl);
+      if (!pokemonRes.ok) {
+        throw new Error(`CPUのポケモン詳細の取得に失敗しました (${pokemonRes.status})`);
+      }
       const pokemonData = await pokemonRes.json();
 
       // 種族データを取得
       const speciesRes = await fetch(pokemonData.species.url);
+      if (!speciesRes.ok) {
+        throw new Error(`CPUの種族データの取得に失敗しました (${speciesRes.status})`);
+      }
       const speciesData = await speciesRes.json();
 
       // 日本語名を見つけて、データに追加
@@ -63,6 +75,7 @@ export function App() {
     };
 
     const handleSelectPokemon = async (selectedPokemon) => {
+      setSelectionError(null);
       setIsLoading(true);
 
       const randomId = Math.floor(Math.random() * 151) + 1;
@@ -73,9 +86,12 @@ export function App() {
         const cpuData = await getPokemonWithJapaneseName(cpuPokemonUrl);
 
         // プレイヤーとCPUのデータを一度にステートにセット
+        clearBattleProgress();
+        battleStorage.removeItem("battleResult");
+        setBattleResult(null);
         setPlayerPokemon(selectedPokemon);
         setCpuPokemon(cpuData);
-        savePokemonToLocalStorage(selectedPokemon, cpuData);
+        savePokemon(battleStorage, selectedPokemon, cpuData);
 
         setTimeout(() => {
           setIsLoading(false);
@@ -83,28 +99,32 @@ export function App() {
         }, 2000);
       } catch (error) {
         console.error("Failed to fetch pokemon data:", error);
+        setSelectionError("対戦相手を取得できませんでした。もう一度ポケモンを選んでください。");
         setIsLoading(false);
-        // エラーハンドリング
       }
     };
 
-    return <PokemonSelect onSelect={handleSelectPokemon} />;
+    return (
+      <>
+        {selectionError && <p className="error" role="alert">{selectionError}</p>}
+        <PokemonSelect onSelect={handleSelectPokemon} />
+      </>
+    );
   };
 
   // ★バトル終了時の処理
   const handleBattleEnd = (winner) => {
     setBattleResult(winner);
-    localStorage.setItem("battleResult", winner);
-    navigate("/result");
+    battleStorage.setItem("battleResult", winner);
+    navigate("/result", { replace: true });
   };
 
   // ★リセット用
   const handleRestartBattle = () => {
-    localStorage.removeItem("battleResult");
-    localStorage.removeItem("playerPokemon");
-    localStorage.removeItem("cpuPokemon");
-    localStorage.removeItem("playerHp");
-    localStorage.removeItem("cpuHp");
+    battleStorage.removeItem("battleResult");
+    battleStorage.removeItem("playerPokemon");
+    battleStorage.removeItem("cpuPokemon");
+    clearBattleProgress();
     setBattleResult(null);
     setPlayerPokemon(null);
     setCpuPokemon(null);
@@ -133,7 +153,7 @@ export function App() {
                 onBattleEnd={handleBattleEnd}
               />
             ) : (
-              <></>
+              <Navigate to="/" replace />
             )
           }
         />
@@ -146,10 +166,11 @@ export function App() {
                 onRestart={handleRestartBattle}
               />
             ) : (
-              <></>
+              <Navigate to="/" replace />
             )
           }
         />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </div>
   );

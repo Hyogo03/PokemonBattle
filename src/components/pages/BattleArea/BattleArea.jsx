@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useLayoutEffect } from "react";
 import { AttackButton } from "../../Parts/Button/AttackButton";
 import { BackButton } from "../../Parts/Button/BackButton";
+import { loadBattleProgress, saveBattleProgress } from "../../../battleStorage";
 import "./BattleArea.css";
 
 export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
@@ -19,9 +20,14 @@ export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
   const playerPokemonJN = playerPokemon.japaneseName;
   const cpuPokemonJN = cpuPokemon.japaneseName;
 
-  const [playerHp, setPlayerHp] = useState(playerStats.hp);
-  const [cpuHp, setCpuHp] = useState(cpuStats.hp);
-  const [log, setLog] = useState([]);
+  const [progress, setProgress] = useState(() => loadBattleProgress() ?? {
+    playerHp: playerStats.hp,
+    cpuHp: cpuStats.hp,
+    log: [`${playerPokemonJN} vs ${cpuPokemonJN}のバトル開始！`],
+    turn: null,
+    finishAt: null,
+  });
+  const { playerHp, cpuHp, log, turn, finishAt } = progress;
   const [playerMoves, setPlayerMoves] = useState([]);
   const [cpuMoves, setCpuMoves] = useState([]);
 
@@ -42,10 +48,6 @@ export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
   };
 
   useEffect(() => {
-    setLog([
-      `${playerPokemon.japaneseName} vs ${cpuPokemon.japaneseName}のバトル開始！`,
-    ]);
-
     const defaultPlayerMoves = playerPokemon.moves
       .slice(0, 4)
       .map((move) => move.move.name);
@@ -71,19 +73,45 @@ export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
     fetchJapaneseMoveNames();
   }, [playerPokemon, cpuPokemon]);
 
-  // HPが0になったかを監視
+  useLayoutEffect(() => {
+    saveBattleProgress(progress);
+  }, [progress]);
+
   useEffect(() => {
-    if (playerHp <= 0) {
-      setTimeout(() => {
-        onBattleEnd("cpu");
-      }, 1000);
+    if (finishAt !== null) {
+      const winner = cpuHp <= 0 ? "player" : "cpu";
+      const timer = setTimeout(
+        () => onBattleEnd(winner),
+        Math.max(0, finishAt - Date.now()),
+      );
+      return () => clearTimeout(timer);
     }
-    if (cpuHp <= 0) {
-      setTimeout(() => {
-        onBattleEnd("player");
-      }, 1000);
+
+    if (!turn) return;
+
+    if (turn.retaliateAt !== null) {
+      const timer = setTimeout(() => {
+        const nextPlayerHp = Math.max(0, playerHp - turn.damage);
+        const defeated = nextPlayerHp <= 0;
+        setProgress((current) => ({
+          ...current,
+          playerHp: nextPlayerHp,
+          log: [
+            ...current.log,
+            `CPU：${cpuPokemonJN}の${turn.move}！ ${turn.damage}のダメージ！`,
+          ],
+          turn: defeated ? null : { ...turn, retaliateAt: null },
+          finishAt: defeated ? turn.retaliateAt + 1000 : null,
+        }));
+      }, Math.max(0, turn.retaliateAt - Date.now()));
+      return () => clearTimeout(timer);
     }
-  }, [playerHp, cpuHp, onBattleEnd]);
+
+    const timer = setTimeout(() => {
+      setProgress((current) => ({ ...current, turn: null }));
+    }, Math.max(0, turn.availableAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [cpuHp, cpuPokemonJN, finishAt, onBattleEnd, playerHp, turn]);
 
   useEffect(() => {
     const boxLog = document.querySelector(".battle-log");
@@ -92,59 +120,34 @@ export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
     }
   }, [log]);
 
-  /**
-   * プレイヤーが攻撃する
-   * CPUのHPを減らす
-   * バトルログを追加
-   */
   const handleAttack = (selectedMove) => {
-    // ダメージ計算（簡易版）
-    const playerAttack = playerStats.attack;
-    const cpuDefense = cpuStats.defense;
+    if (turn || finishAt !== null) return;
 
-    // const movePower = playerMoves.find((move) => move === selectedMove);
-
-    // ダメージ計算の式に技の威力を追加
-    // const damage = Math.floor(
-    //   (playerAttack / cpuDefense) *
-    //     (Math.random() * 10 + 1) *
-    //     (movePower / 10)
-    // );
-
+    const now = Date.now();
     const damage = Math.floor(
-      (playerAttack / cpuDefense) * (Math.random() * 10 + 1),
+      (playerStats.attack / cpuStats.defense) * (Math.random() * 10 + 1),
     );
+    const nextCpuHp = Math.max(0, cpuHp - damage);
+    const defeated = nextCpuHp <= 0;
+    const nextTurn = defeated ? null : {
+      damage: Math.floor(
+        (cpuStats.attack / playerStats.defense) * (Math.random() * 10 + 1),
+      ),
+      move: cpuMoves[Math.floor(Math.random() * cpuMoves.length)],
+      retaliateAt: now + 1500,
+      availableAt: now + 2000,
+    };
 
-    // CPUのHPを減らす
-    setCpuHp((prevHp) => prevHp - damage);
-
-    // バトルログを追加
-    setLog((prevLog) => [
-      ...prevLog,
-      `自分：${playerPokemon.japaneseName}の${selectedMove}！ ${damage}のダメージ！`,
-    ]);
-
-    // CPU側の攻撃
-    setTimeout(() => {
-      // CPUの攻撃力・防御力
-      const cpuAttack = cpuStats.attack;
-      const playerDefense = playerStats.defense;
-      const cpuDamage = Math.floor(
-        (cpuAttack / playerDefense) * (Math.random() * 10 + 1),
-      );
-
-      const selectedMove =
-        cpuMoves[Math.floor(Math.random() * cpuMoves.length)];
-
-      // プレイヤーのHPを減らす
-      setPlayerHp((prevHp) => prevHp - cpuDamage);
-
-      // バトルログを追加
-      setLog((prevLog) => [
-        ...prevLog,
-        `CPU：${cpuPokemon.japaneseName}の${selectedMove}！ ${cpuDamage}のダメージ！`,
-      ]);
-    }, 1500);
+    setProgress((current) => ({
+      ...current,
+      cpuHp: nextCpuHp,
+      log: [
+        ...current.log,
+        `自分：${playerPokemonJN}の${selectedMove}！ ${damage}のダメージ！`,
+      ],
+      turn: nextTurn,
+      finishAt: defeated ? now + 1000 : null,
+    }));
   };
 
   return (
@@ -162,11 +165,8 @@ export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
                 style={{
                   width: `${(cpuHp / cpuStats.hp) * 100}%`,
                 }}
-              >
-                <p>
-                  {cpuHp}/{cpuStats.hp}
-                </p>
-              </div>
+              />
+              <p>{cpuHp}/{cpuStats.hp}</p>
             </div>
           </div>
         </div>
@@ -182,11 +182,8 @@ export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
                 style={{
                   width: `${(playerHp / playerStats.hp) * 100}%`,
                 }}
-              >
-                <p>
-                  {playerHp}/{playerStats.hp}
-                </p>
-              </div>
+              />
+              <p>{playerHp}/{playerStats.hp}</p>
             </div>
           </div>
         </div>
@@ -195,7 +192,11 @@ export const BattleArea = ({ playerPokemon, cpuPokemon, onBattleEnd }) => {
       <div className="battle-controls">
         <div className="moves">
           <p>技を選択：</p>
-          <AttackButton onAttack={handleAttack} onMove={playerMoves} />
+          <AttackButton
+            onAttack={handleAttack}
+            onMove={playerMoves}
+            disabled={turn !== null || finishAt !== null}
+          />
         </div>
       </div>
       <div className="battle-log">

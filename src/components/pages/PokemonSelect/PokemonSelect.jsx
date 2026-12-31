@@ -84,18 +84,19 @@ export function PokemonSelect({ onSelect }) {
       <h1 className="pokemon-title"></h1>
       <div className="pokemon-list">
         {pokemons.map((pokemon) => (
-          <div
+          <button
             key={pokemon.name}
+            type="button"
             className="pokemon-card"
             onClick={() => onSelect(pokemon)}
           >
             <img
               src={pokemon.sprites.front_default}
-              alt={pokemon.name}
+              alt=""
               className={"pokemon-sprite"}
             />
-            <p>{pokemon.japaneseName}</p>
-          </div>
+            <span>{pokemon.japaneseName}</span>
+          </button>
         ))}
       </div>
     </div>
